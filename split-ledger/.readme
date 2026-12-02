@@ -1,0 +1,60 @@
+# Split Ledger
+
+Split Ledger tracks shared expenses for groups, housemates, couples, and friends. The name on the local app is SplitFlow. One person keeps the book. That person enters each group's names, the expense detail, and who paid. Everyone else is a name on the list, not an account.
+
+The week-by-week plan is in `10-week-plan.md`. The Week 1 requirements are in `week-1-requirements.md`.
+
+## Done
+
+The local app stores the book in the browser and keeps it after a restart.
+
+- Several groups, each with its own names and expenses.
+- A tab for every group. The open group is gold. Hide view closes that group's people and expenses. Choosing the tab opens it again.
+- Expense entry: description, amount, date, and who paid. The payer must be a name already in that group.
+- Equal split in cents. Shares add up to the amount, including amounts that do not divide evenly.
+- Paid, share, and net for each name.
+- Who pays whom, and who receives from whom. Payments that cancel each other drop out.
+- A confirmation line, a mark on the new row, and a short exit when a row is removed, so a click does not look like a stall.
+- Checks for amounts, equal splits, offsetting payments, and loading an older single-group book.
+
+## Not built yet
+
+Unequal splits, percentages, shares, and more than one payer. Direct IOUs. Recording a cash or external repayment. Recurring bills. Edit history and restore. CSV export. Accounts and shared login.
+
+## Run locally
+
+From this folder:
+
+```text
+python3 -m http.server 4173
+```
+
+Open http://127.0.0.1:4173/.
+
+Checks:
+
+```text
+node --test tests/book.test.mjs
+```
+
+## Files
+
+```text
+split-ledger/
+├── .readme
+├── 10-week-plan.md
+├── week-1-requirements.md
+├── index.html
+├── package.json
+├── app/
+│   ├── main.js           Screens: groups, names, expenses, settlement
+│   └── styles.css
+├── domain/
+│   ├── money.js          Cents, formatting, equal split
+│   ├── groups.js         Groups, names, show and hide
+│   └── expenses.js       Expenses, nets, who pays whom
+├── data/
+│   └── store.js          Browser storage and older-book loading
+└── tests/
+    └── book.test.mjs
+```

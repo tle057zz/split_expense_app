@@ -1,0 +1,3 @@
+# Cursor settings, rules, and workspace files at any depth
+.cursor*
+*.cursor
