@@ -8,7 +8,7 @@ import {
   renameGroup,
   showGroup,
 } from "../domain/groups.js";
-import { formatCents, parseAmountToCents } from "../domain/money.js";
+import { formatCents, parseAmountToCents, parseCents, parsePercent, parseShare } from "../domain/money.js";
 
 const app = document.querySelector("#app");
 const status = document.querySelector("#status");
@@ -365,7 +365,7 @@ function renderSummary(effect) {
   wrap.append(table);
   const note = document.createElement("p");
   note.className = "hint";
-  note.textContent = "Net is what this person paid minus their equal share. A positive net means the group owes them.";
+  note.textContent = "Net is what this person paid minus their share. A positive net means the group owes them.";
   wrap.append(note);
 
   const transfers = settle(rows);
@@ -377,6 +377,10 @@ function renderSummary(effect) {
     even.textContent = "Everyone is even. No one pays anyone.";
     settlement.append(even);
   } else {
+    const fewest = document.createElement("p");
+    fewest.className = "hint";
+    fewest.textContent = "Fewest payments that settle everyone. Each person pays as few others as possible.";
+    settlement.append(fewest);
     settlement.append(
       renderSettlementList(
         "Who pays whom",
@@ -419,24 +423,104 @@ function renderExpenses(effect) {
   const expenseError = document.createElement("div");
   const amount = input({ type: "text", inputMode: "decimal", placeholder: "12.50" });
   const date = input({ type: "date", value: new Date().toISOString().slice(0, 10) });
-  const payer = document.createElement("select");
-  const placeholder = document.createElement("option");
-  placeholder.value = "";
-  placeholder.textContent = "Who paid?";
-  payer.append(placeholder);
-  for (const member of members) {
+  const splitMode = document.createElement("select");
+  for (const [value, label] of [
+    ["equal", "Equal"],
+    ["amount", "Exact amounts"],
+    ["percent", "Percentages"],
+    ["shares", "Shares"],
+  ]) {
     const option = document.createElement("option");
-    option.value = member.id;
-    option.textContent = member.name;
-    payer.append(option);
+    option.value = value;
+    option.textContent = label;
+    splitMode.append(option);
   }
+  const payerBox = document.createElement("div");
+  payerBox.className = "payers";
+  const payerRows = [];
+
+  function addPayerRow() {
+    const row = document.createElement("div");
+    row.className = "payer-row";
+    const select = document.createElement("select");
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "Who paid?";
+    select.append(blank);
+    for (const member of members) {
+      const option = document.createElement("option");
+      option.value = member.id;
+      option.textContent = member.name;
+      select.append(option);
+    }
+    const paid = input({ type: "text", inputMode: "decimal", placeholder: "Amount" });
+    const remove = button("Remove", "ghost", () => {
+      if (payerRows.length === 1) return;
+      payerRows.splice(payerRows.findIndex((item) => item.row === row), 1);
+      row.remove();
+      for (const item of payerRows) {
+        item.paid.placeholder = payerRows.length === 1 ? "Full amount" : "Amount";
+        item.remove.hidden = payerRows.length === 1;
+      }
+    });
+    row.append(select, paid, remove);
+    payerBox.append(row);
+    payerRows.push({ row, select, paid, remove });
+    for (const item of payerRows) {
+      item.paid.placeholder = payerRows.length === 1 ? "Full amount" : "Amount";
+      item.remove.hidden = payerRows.length === 1;
+    }
+  }
+  addPayerRow();
+
+  const allocationBox = document.createElement("div");
+  allocationBox.className = "allocations";
+  function renderAllocations() {
+    allocationBox.replaceChildren();
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    if (splitMode.value === "equal") {
+      hint.textContent = "Split equally across the names in this group.";
+      allocationBox.append(hint);
+      return;
+    }
+    hint.textContent =
+      splitMode.value === "amount"
+        ? "Enter an amount for each person. The amounts must add up to the expense."
+        : splitMode.value === "percent"
+          ? "Enter a percentage for each person. The percentages must add up to 100."
+          : "Enter how many shares each person has.";
+    allocationBox.append(hint);
+    for (const member of members) {
+      allocationBox.append(
+        field(
+          member.name,
+          input({
+            type: "text",
+            inputMode: splitMode.value === "shares" ? "numeric" : "decimal",
+            placeholder: splitMode.value === "shares" ? "1" : splitMode.value === "percent" ? "0" : "0.00",
+          }),
+        ),
+      );
+    }
+  }
+  splitMode.addEventListener("change", renderAllocations);
+  renderAllocations();
+
+  const paidBlock = document.createElement("div");
+  const paidLabel = document.createElement("p");
+  paidLabel.className = "field-label";
+  paidLabel.textContent = "Paid by";
+  paidBlock.append(paidLabel, payerBox, button("Add another payer", "", addPayerRow));
 
   const form = document.createElement("form");
   form.append(
     field("What was it", description),
     field("Amount", amount),
     field("Date", date),
-    field("Paid by", payer),
+    field("Split", splitMode),
+    allocationBox,
+    paidBlock,
   );
   const submit = document.createElement("button");
   submit.type = "submit";
@@ -451,14 +535,57 @@ function renderExpenses(effect) {
       setStatus("");
       return;
     }
+    const missingPayer = payerRows.find((item) => !item.select.value);
+    if (missingPayer) {
+      expenseError.replaceChildren(message("Choose who paid from the name list"));
+      markInvalid(missingPayer.select);
+      setStatus("");
+      return;
+    }
+    const payers = payerRows.map((item) => {
+      const raw = item.paid.value.trim();
+      const paid = raw === "" && payerRows.length === 1 ? cents : parseCents(raw);
+      return { memberId: item.select.value, cents: paid, control: item.paid };
+    });
+    const missingPaid = payers.find((payer) => payer.cents == null);
+    if (missingPaid) {
+      expenseError.replaceChildren(message("Enter how much each payer paid"));
+      markInvalid(missingPaid.control);
+      setStatus("");
+      return;
+    }
+    let allocations;
+    if (splitMode.value !== "equal") {
+      const controls = [...allocationBox.querySelectorAll("input")];
+      allocations = controls.map((control) => {
+        if (splitMode.value === "amount") return parseCents(control.value, { allowZero: true });
+        if (splitMode.value === "percent") return parsePercent(control.value);
+        return parseShare(control.value);
+      });
+      const missing = allocations.findIndex((value) => value == null);
+      if (missing >= 0) {
+        const text =
+          splitMode.value === "amount"
+            ? "Enter an amount for each person"
+            : splitMode.value === "percent"
+              ? "Enter a percentage for each person"
+              : "Enter a whole number of shares for each person";
+        expenseError.replaceChildren(message(text));
+        markInvalid(controls[missing]);
+        setStatus("");
+        return;
+      }
+    }
     try {
       const before = summarize(members, group.expenses);
       const expense = createExpense({
         description: description.value,
         amountCents: cents,
         date: date.value,
-        paidById: payer.value,
+        payers: payers.map(({ memberId, cents: paid }) => ({ memberId, cents: paid })),
         members,
+        split: splitMode.value,
+        allocations,
       });
       const expenses = [expense, ...group.expenses];
       replaceActive({ ...group, expenses });
@@ -471,7 +598,7 @@ function renderExpenses(effect) {
       };
       render();
     } catch (error) {
-      const target = !description.value.trim() ? description : payer.value ? amount : payer;
+      const target = !description.value.trim() ? description : amount;
       expenseError.replaceChildren(message(error.message));
       markInvalid(target);
       setStatus("");
@@ -496,7 +623,14 @@ function renderExpenses(effect) {
     heading.textContent = expense.description;
     const meta = document.createElement("p");
     meta.className = "meta";
-    meta.textContent = `${formatCents(expense.amountCents)} · ${expense.date} · Paid by ${expense.paidByName}`;
+    const splitLabel = { equal: "Equal", amount: "Exact amounts", percent: "Percentages", shares: "Shares" }[
+      expense.split
+    ] ?? "Equal";
+    const payerLabel =
+      expense.payers?.length > 1
+        ? expense.payers.map((payer) => `${payer.name} ${formatCents(payer.cents)}`).join(", ")
+        : (expense.payers?.[0]?.name ?? expense.paidByName);
+    meta.textContent = `${formatCents(expense.amountCents)} · ${expense.date} · ${splitLabel} · Paid by ${payerLabel}`;
     const shares = document.createElement("p");
     shares.className = "shares";
     shares.textContent = expense.shares

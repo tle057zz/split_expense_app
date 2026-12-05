@@ -108,6 +108,12 @@ button.create {
 
 .hidden-note { margin: 12px 0 0; }
 
+.field-label { margin: 0; font-size: 0.92rem; }
+.payers, .allocations { display: grid; gap: 8px; }
+.payer-row { display: flex; gap: 8px; align-items: end; }
+.payer-row select { flex: 1.2; min-width: 0; }
+.payer-row input { flex: 0.8; min-width: 0; }
+
 .settlement { display: grid; gap: 8px; margin-top: 16px; }
 .settlement h2 { margin-top: 8px; }
 
@@ -143,9 +149,18 @@ input, select, button {
 
 input, select {
   border: 1px solid var(--line);
-  background: #fff;
+  background: #ffffff;
+  color: #1c1915;
+  caret-color: #1c1915;
   border-radius: 8px;
   padding: 8px 10px;
+}
+
+.tabbar input,
+#group-name {
+  background: #ffffff;
+  color: #1c1915;
+  caret-color: #1c1915;
 }
 
 button {

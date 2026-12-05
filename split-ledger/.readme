@@ -10,8 +10,8 @@ The local app stores the book in the browser and keeps it after a restart.
 
 - Several groups, each with its own names and expenses.
 - A tab for every group. The open group is gold. Hide view closes that group's people and expenses. Choosing the tab opens it again.
-- Expense entry: description, amount, date, and who paid. The payer must be a name already in that group.
-- Equal split in cents. Shares add up to the amount, including amounts that do not divide evenly.
+- Expense entry: description, amount, date, and who paid. More than one name can pay the same expense. Their amounts must add up to the bill.
+- Splits in cents: equal, exact amounts, percentages, or shares. The parts must add up to the bill, and the same numbers always round the same way.
 - Paid, share, and net for each name.
 - Who pays whom, and who receives from whom. Payments that cancel each other drop out.
 - A confirmation line, a mark on the new row, and a short exit when a row is removed, so a click does not look like a stall.
@@ -19,7 +19,7 @@ The local app stores the book in the browser and keeps it after a restart.
 
 ## Not built yet
 
-Unequal splits, percentages, shares, and more than one payer. Direct IOUs. Recording a cash or external repayment. Recurring bills. Edit history and restore. CSV export. Accounts and shared login.
+Direct IOUs. Recording a cash or external repayment. Recurring bills. Edit history and restore. CSV export. Accounts and shared login.
 
 ## Run locally
 
