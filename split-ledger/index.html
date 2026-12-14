@@ -4,16 +4,39 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SplitFlow</title>
-    <link rel="stylesheet" href="app/styles.css?v=2" />
+    <link rel="stylesheet" href="app/styles.css?v=4" />
   </head>
   <body>
-    <header class="top">
-      <p class="kicker">SplitFlow</p>
-      <h1>Group book</h1>
-      <p class="lede">One person enters the names, the expense, and who paid.</p>
-      <p id="status" class="status" role="status" aria-live="polite"></p>
-    </header>
-    <main id="app"></main>
-    <script type="module" src="app/main.js"></script>
+    <div class="shell pane-book" id="shell">
+      <aside id="sidebar" class="sidebar" aria-label="Groups"></aside>
+      <div class="workspace">
+        <header class="top">
+          <div class="title-block">
+            <h1 id="page-title">Group book</h1>
+            <p class="lede">One person enters the names, the expense, and who paid.</p>
+          </div>
+          <div class="header-side">
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+            <div id="header-tools"></div>
+          </div>
+        </header>
+        <main id="app"></main>
+      </div>
+    </div>
+    <nav class="mobile-nav" aria-label="Sections">
+      <button type="button" id="nav-groups" aria-current="false">Groups</button>
+      <button type="button" id="nav-book" aria-current="page">Book</button>
+    </nav>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-body"></p>
+        <div class="dialog-actions">
+          <button type="submit" value="cancel">Keep</button>
+          <button type="submit" value="confirm" class="danger" id="confirm-accept">Delete</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="app/main.js?v=6"></script>
   </body>
 </html>

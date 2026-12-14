@@ -143,6 +143,44 @@ test("the payment count matches the shortest settlement on mixed balances", () =
   }
 });
 
+test("limits each payer to two payees when minimum-payment plans tie", () => {
+  const rows = [
+    { id: "alex", name: "Alex", netCents: 900 },
+    { id: "sam", name: "Sam", netCents: 400 },
+    { id: "jo", name: "Jo", netCents: 200 },
+    { id: "mai", name: "Mai", netCents: -800 },
+    { id: "lee", name: "Lee", netCents: -700 },
+  ];
+
+  // If Mai pays Alex alone, Lee must pay three people in the same four transfers.
+  const transfers = settle(rows);
+  assert.equal(transfers.length, 4);
+  const payees = new Map([["mai", new Set()], ["lee", new Set()]]);
+  const remaining = new Map(rows.map(({ id, netCents }) => [id, netCents]));
+  for (const { fromId, toId, cents } of transfers) {
+    assert.ok(cents > 0);
+    payees.get(fromId).add(toId);
+    remaining.set(fromId, remaining.get(fromId) + cents);
+    remaining.set(toId, remaining.get(toId) - cents);
+  }
+  assert.deepEqual([...payees.values()].map((people) => people.size), [2, 2]);
+  assert.deepEqual([...remaining.values()], [0, 0, 0, 0, 0]);
+});
+
+test("pays every creditor when one person owes it all and skips zero balances", () => {
+  const rows = [
+    { id: "alex", name: "Alex", netCents: 301 },
+    { id: "sam", name: "Sam", netCents: 200 },
+    { id: "jo", name: "Jo", netCents: 0 },
+    { id: "mai", name: "Mai", netCents: -501 },
+  ];
+
+  assert.deepEqual(
+    settle(rows).map(({ fromId, toId, cents }) => [fromId, toId, cents]),
+    [["mai", "alex", 301], ["mai", "sam", 200]],
+  );
+});
+
 test("offsets equal payments so nobody still owes", () => {
   let group = createGroup("Flat");
   group = addMember(group, "Alex");

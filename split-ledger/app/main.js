@@ -12,9 +12,55 @@ import { formatCents, parseAmountToCents, parseCents, parsePercent, parseShare }
 
 const app = document.querySelector("#app");
 const status = document.querySelector("#status");
+const shell = document.querySelector("#shell");
+const sidebar = document.querySelector("#sidebar");
+const pageTitle = document.querySelector("#page-title");
+const headerTools = document.querySelector("#header-tools");
 let book = loadBook();
 saveBook(book);
 let pending = null;
+let pane = "book";
+
+document.querySelector("#nav-groups").addEventListener("click", () => {
+  pane = "groups";
+  applyPane();
+});
+document.querySelector("#nav-book").addEventListener("click", () => {
+  pane = "book";
+  applyPane();
+});
+
+function applyPane() {
+  shell.classList.toggle("pane-groups", pane === "groups");
+  shell.classList.toggle("pane-book", pane === "book");
+  document.querySelector("#nav-groups").toggleAttribute("aria-current", pane === "groups");
+  document.querySelector("#nav-book").toggleAttribute("aria-current", pane === "book");
+  if (pane === "groups") document.querySelector("#nav-groups").setAttribute("aria-current", "page");
+  if (pane === "book") document.querySelector("#nav-book").setAttribute("aria-current", "page");
+}
+
+function askConfirm({ title, body, confirmLabel }) {
+  const dialog = document.querySelector("#confirm");
+  dialog.querySelector("#confirm-title").textContent = title;
+  dialog.querySelector("#confirm-body").textContent = body;
+  dialog.querySelector("#confirm-accept").textContent = confirmLabel;
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+  });
+}
+
+function avatar(name) {
+  const el = document.createElement("span");
+  el.className = "avatar";
+  el.dataset.tone = String([...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 5);
+  el.setAttribute("aria-hidden", "true");
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const letters = ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
+  el.dataset.letters = String(letters.length);
+  el.textContent = letters;
+  return el;
+}
 
 function activeGroup() {
   return book.groups.find((group) => group.id === book.activeGroupId) ?? null;
@@ -107,67 +153,13 @@ function message(text) {
 function render() {
   const effect = pending;
   pending = null;
-  app.replaceChildren();
-  app.append(renderTabs(effect));
   const group = activeGroup();
+  pageTitle.textContent = group ? group.name : "Group book";
+  sidebar.replaceChildren(renderSidebar(effect));
+  headerTools.replaceChildren();
   if (group && !book.viewHidden) {
-    const layout = document.createElement("div");
-    layout.id = "group-view";
-    layout.className = effect?.shown ? "layout view-arrive" : "layout";
-    layout.append(renderGroup(effect), renderExpenses(effect));
-    app.append(layout);
-  } else if (group && book.viewHidden) {
-    const note = document.createElement("p");
-    note.className = "hint hidden-note";
-    note.textContent = `${group.name} is hidden. Choose its tab to show it.`;
-    app.append(note);
-  }
-  if (effect?.arrivedId) {
-    for (const node of app.querySelectorAll(`[data-mark="${effect.arrivedId}"]`)) {
-      node.classList.add("just-arrived");
-    }
-  }
-  if (effect?.savedGroup) app.querySelector("#group-name")?.classList.add("just-saved");
-  for (const id of effect?.changedIds ?? []) {
-    app.querySelector(`[data-summary="${id}"]`)?.classList.add("just-changed");
-  }
-  if (effect?.status) setStatus(effect.status);
-  app.querySelector(`[data-focus="${effect?.focus ?? ""}"]`)?.focus();
-}
-
-function renderTabs(effect) {
-  const bar = document.createElement("div");
-  bar.className = "tabbar";
-  const list = document.createElement("div");
-  list.className = "tablist";
-  list.setAttribute("role", "tablist");
-  list.setAttribute("aria-label", "Groups");
-  for (const group of book.groups) {
-    const selected = group.id === book.activeGroupId;
-    const open = selected && !book.viewHidden;
-    const tab = button(group.name, "tab", () => {
-      if (open) {
-        book = hideGroupView(book);
-        pending = { status: `Hid ${group.name}` };
-      } else {
-        book = showGroup(book, group.id);
-        pending = { status: `Showing ${group.name}`, shown: true };
-      }
-      saveBook(book);
-      render();
-    });
-    tab.setAttribute("role", "tab");
-    tab.setAttribute("aria-selected", selected ? "true" : "false");
-    tab.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) tab.setAttribute("aria-controls", "group-view");
-    if (selected && book.viewHidden) tab.classList.add("view-hidden");
-    list.append(tab);
-  }
-  const actions = document.createElement("div");
-  actions.className = "tab-actions";
-  if (activeGroup() && !book.viewHidden) {
-    actions.append(
-      button("Hide view", "hide-view", () => {
+    headerTools.append(
+      button("Hide group", "", () => {
         const name = activeGroup().name;
         book = hideGroupView(book);
         saveBook(book);
@@ -176,15 +168,89 @@ function renderTabs(effect) {
       }),
     );
   }
+  app.replaceChildren();
+  if (!group) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "Create a group in the list, then add the people in it.";
+    app.append(empty);
+  } else if (book.viewHidden) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = `${group.name} is hidden. Choose it under Groups to show it.`;
+    app.append(note);
+  } else {
+    const layout = document.createElement("div");
+    layout.id = "group-view";
+    layout.className = effect?.shown ? "layout view-arrive" : "layout";
+    const columns = document.createElement("div");
+    columns.className = "columns";
+    columns.append(renderGroup(effect), renderExpenses(effect));
+    layout.append(renderOverview(effect), columns);
+    app.append(layout);
+  }
+  if (effect?.arrivedId) {
+    for (const node of shell.querySelectorAll(`[data-mark="${effect.arrivedId}"]`)) {
+      node.classList.add("just-arrived");
+    }
+  }
+  if (effect?.savedGroup) shell.querySelector("#group-name")?.classList.add("just-saved");
+  for (const id of effect?.changedIds ?? []) {
+    shell.querySelector(`[data-summary="${id}"]`)?.classList.add("just-changed");
+  }
+  if (effect?.status) setStatus(effect.status);
+  applyPane();
+  shell.querySelector(`[data-focus="${effect?.focus ?? ""}"]`)?.focus();
+}
 
+function renderSidebar(effect) {
+  const wrap = document.createDocumentFragment();
+  const brand = document.createElement("p");
+  brand.className = "sidebar-brand";
+  brand.textContent = "SplitFlow";
+  const heading = document.createElement("h2");
+  heading.textContent = "Groups";
+  const list = document.createElement("div");
+  list.className = "group-list";
+  for (const group of book.groups) {
+    const selected = group.id === book.activeGroupId;
+    const open = selected && !book.viewHidden;
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "group-link";
+    if (selected && book.viewHidden) tab.classList.add("view-hidden");
+    if (open) tab.setAttribute("aria-current", "page");
+    tab.setAttribute("aria-expanded", open ? "true" : "false");
+    const label = document.createElement("span");
+    label.className = "group-link-name";
+    label.textContent = group.name;
+    const count = document.createElement("span");
+    count.className = "muted-text";
+    count.textContent = String(group.members.length);
+    tab.append(avatar(group.name), label, count);
+    tab.addEventListener("click", () => {
+      if (open) {
+        book = hideGroupView(book);
+        pending = { status: `Hid ${group.name}` };
+      } else {
+        book = showGroup(book, group.id);
+        pane = "book";
+        pending = { status: `Showing ${group.name}`, shown: true };
+      }
+      saveBook(book);
+      render();
+    });
+    list.append(tab);
+  }
   const name = input({ type: "text", placeholder: "Trip, couple, house", autocomplete: "off" });
   if (effect?.focus === "new-group") name.dataset.focus = "new-group";
   const errorSlot = document.createElement("div");
-  const create = button("Create group", "create", () => {
+  const create = button("Create group", "primary", () => {
     try {
       const title = name.value.trim();
       book = addGroup(book, name.value);
       saveBook(book);
+      pane = "book";
       pending = { status: `Opened ${title}`, focus: "person", shown: true };
       render();
     } catch (error) {
@@ -208,14 +274,14 @@ function renderTabs(effect) {
     hint.textContent = "Create a group, then add the people in it.";
     creator.append(hint);
   }
-  actions.append(creator);
-  bar.append(list, actions);
-  return bar;
+  wrap.append(brand, heading, list, creator);
+  return wrap;
 }
 
 function renderGroup(effect) {
   const group = activeGroup();
   const section = document.createElement("section");
+  section.className = "finance-card";
   const title = document.createElement("h2");
   title.textContent = "People";
   section.append(title);
@@ -253,7 +319,7 @@ function renderGroup(effect) {
 
   const person = input({ type: "text", placeholder: "Alex", autocomplete: "off" });
   if (effect?.focus === "person") person.dataset.focus = "person";
-  const add = button("Add name", "", () => {
+  const add = button("Add name", "primary", () => {
     try {
       replaceActive(addMember(group, person.value));
       const added = activeGroup().members.at(-1);
@@ -286,11 +352,21 @@ function renderGroup(effect) {
     const item = document.createElement("li");
     item.dataset.mark = member.id;
     const label = document.createElement("span");
-    label.textContent = member.name;
+    label.className = "person-line";
+    const who = document.createElement("span");
+    who.textContent = member.name;
+    label.append(avatar(member.name), who);
     item.append(
       label,
-      button("Remove", "ghost", (event) => {
-        event.currentTarget.disabled = true;
+      button("Remove", "danger", async (event) => {
+        const control = event.currentTarget;
+        const ok = await askConfirm({
+          title: `Remove ${member.name}?`,
+          body: "This name leaves the group. Expenses already saved keep the name they stored.",
+          confirmLabel: "Remove",
+        });
+        if (!ok) return;
+        control.disabled = true;
         afterLeave(item, () => {
           replaceActive(removeMember(activeGroup(), member.id));
           saveBook(book);
@@ -302,8 +378,93 @@ function renderGroup(effect) {
     list.append(item);
   }
   section.append(list);
-  section.append(renderSummary(effect));
   return section;
+}
+
+function moneyLine(name, cents, positive) {
+  const line = document.createElement("div");
+  line.className = "person-line";
+  const who = document.createElement("span");
+  who.append(avatar(name), document.createTextNode(name));
+  const amount = document.createElement("span");
+  amount.className = `money ${positive ? "money-positive" : "money-negative"}`;
+  amount.textContent = `${positive ? "+" : "−"}${formatCents(Math.abs(cents))}`;
+  line.append(who, amount);
+  return line;
+}
+
+function renderOverview(effect) {
+  const wrap = document.createElement("div");
+  wrap.className = "overview";
+  const group = activeGroup();
+  const expenses = group?.expenses ?? [];
+  const rows = summarize(group?.members ?? [], expenses);
+  const transfers = settle(rows);
+  const owed = rows.filter((row) => row.netCents > 0);
+  const owes = rows.filter((row) => row.netCents < 0);
+  const outstanding = owed.reduce((sum, row) => sum + row.netCents, 0);
+
+  const grid = document.createElement("div");
+  grid.className = "dashboard-grid";
+
+  const balance = document.createElement("section");
+  balance.className = "finance-card balance-card";
+  const balanceLabel = document.createElement("p");
+  balanceLabel.className = "hint";
+  const figure = document.createElement("p");
+  figure.className = "balance-figure money";
+  const detail = document.createElement("p");
+  detail.className = "hint";
+  if (expenses.length === 0) {
+    balanceLabel.textContent = "Group balance";
+    figure.textContent = "No expenses yet";
+    detail.textContent = "Totals appear after the first expense.";
+  } else if (transfers.length === 0) {
+    balanceLabel.textContent = "Group balance";
+    figure.textContent = "All settled";
+    detail.textContent = "No one pays anyone.";
+  } else {
+    balanceLabel.textContent = "Still to settle";
+    figure.textContent = formatCents(outstanding);
+    const lead = transfers[0];
+    detail.textContent =
+      transfers.length === 1
+        ? `${lead.fromName} owes ${lead.toName} ${formatCents(lead.cents)}`
+        : `${transfers.length} payments. ${lead.fromName} owes ${lead.toName} ${formatCents(lead.cents)}`;
+  }
+  balance.append(balanceLabel, figure, detail);
+
+  const owedCard = document.createElement("section");
+  owedCard.className = "finance-card";
+  const owedTitle = document.createElement("h2");
+  owedTitle.textContent = "Is owed";
+  owedCard.append(owedTitle);
+  if (owed.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = expenses.length === 0 ? "Waiting on the first expense." : "No one is owed.";
+    owedCard.append(empty);
+  } else {
+    for (const row of owed) owedCard.append(moneyLine(row.name, row.netCents, true));
+  }
+
+  const owesCard = document.createElement("section");
+  owesCard.className = "finance-card";
+  const owesTitle = document.createElement("h2");
+  owesTitle.textContent = "Owes";
+  owesCard.append(owesTitle);
+  if (owes.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = expenses.length === 0 ? "Waiting on the first expense." : "No one owes.";
+    owesCard.append(empty);
+  } else {
+    for (const row of owes) owesCard.append(moneyLine(row.name, row.netCents, false));
+  }
+
+  grid.append(balance, owedCard, owesCard);
+  wrap.append(grid, renderSummary(effect));
+  return wrap;
 }
 
 function renderSettlementList(title, lines) {
@@ -324,7 +485,8 @@ function renderSettlementList(title, lines) {
 }
 
 function renderSummary(effect) {
-  const wrap = document.createElement("div");
+  const wrap = document.createElement("section");
+  wrap.className = "finance-card";
   const heading = document.createElement("h2");
   heading.textContent = "Paid and share";
   wrap.append(heading);
@@ -358,7 +520,7 @@ function renderSummary(effect) {
     share.textContent = formatCents(row.shareCents);
     const net = document.createElement("td");
     net.textContent = `${row.netCents > 0 ? "+" : ""}${formatCents(row.netCents)}`;
-    net.className = row.netCents > 0 ? "plus" : row.netCents < 0 ? "minus" : "";
+    net.className = row.netCents > 0 ? "money money-positive" : row.netCents < 0 ? "money money-negative" : "money";
     line.append(name, paid, share, net);
     table.append(line);
   }
@@ -404,6 +566,7 @@ function renderSummary(effect) {
 
 function renderExpenses(effect) {
   const section = document.createElement("section");
+  section.className = "finance-card";
   const title = document.createElement("h2");
   title.textContent = "Expenses";
   section.append(title);
@@ -522,10 +685,58 @@ function renderExpenses(effect) {
     allocationBox,
     paidBlock,
   );
+  const preview = document.createElement("p");
+  preview.className = "hint shares";
   const submit = document.createElement("button");
   submit.type = "submit";
+  submit.className = "primary";
   submit.textContent = "Add expense";
-  form.append(submit);
+  form.append(preview, submit);
+  function updatePreview() {
+    const cents = parseAmountToCents(amount.value);
+    if (cents == null || !description.value.trim()) {
+      preview.textContent = "";
+      return;
+    }
+    const payers = payerRows.map((item) => {
+      const raw = item.paid.value.trim();
+      const paid = raw === "" && payerRows.length === 1 ? cents : parseCents(raw);
+      return { memberId: item.select.value, cents: paid };
+    });
+    if (payers.some((payer) => !payer.memberId || payer.cents == null)) {
+      preview.textContent = "";
+      return;
+    }
+    let allocations;
+    if (splitMode.value !== "equal") {
+      const controls = [...allocationBox.querySelectorAll("input")];
+      allocations = controls.map((control) => {
+        if (splitMode.value === "amount") return parseCents(control.value, { allowZero: true });
+        if (splitMode.value === "percent") return parsePercent(control.value);
+        return parseShare(control.value);
+      });
+      if (allocations.some((value) => value == null)) {
+        preview.textContent = "";
+        return;
+      }
+    }
+    try {
+      const expense = createExpense({
+        description: description.value,
+        amountCents: cents,
+        date: date.value,
+        payers,
+        members,
+        split: splitMode.value,
+        allocations,
+      });
+      preview.textContent = `Shares: ${expense.shares.map((share) => `${share.name} ${formatCents(share.cents)}`).join(" · ")}`;
+    } catch {
+      preview.textContent = "";
+    }
+  }
+  form.addEventListener("input", updatePreview);
+  form.addEventListener("change", updatePreview);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const cents = parseAmountToCents(amount.value);
@@ -639,8 +850,15 @@ function renderExpenses(effect) {
     copy.append(heading, meta, shares);
     item.append(
       copy,
-      button("Delete", "ghost", (event) => {
-        event.currentTarget.disabled = true;
+      button("Delete", "danger", async (event) => {
+        const control = event.currentTarget;
+        const ok = await askConfirm({
+          title: `Delete ${expense.description}?`,
+          body: "The expense leaves the book. You can add it again if you still need it.",
+          confirmLabel: "Delete",
+        });
+        if (!ok) return;
+        control.disabled = true;
         afterLeave(item, () => {
           const current = activeGroup();
           const before = summarize(current.members, current.expenses);
