@@ -93,17 +93,30 @@ export function createExpense({
   }
   const resolvedPayers = resolvePayers({ payers, paidById, amountCents, members });
   const shares = allocateShares({ split, allocations, members, amountCents });
+  const splitInputs =
+    split === "equal"
+      ? null
+      : members.map((member, index) => ({
+          memberId: member.id,
+          value: allocations[index],
+        }));
   return {
     id: crypto.randomUUID(),
     description: title,
     amountCents,
     date,
     split,
+    splitInputs,
     payers: resolvedPayers,
     paidById: resolvedPayers[0].memberId,
     paidByName: resolvedPayers.map((payer) => payer.name).join(", "),
     shares,
   };
+}
+
+export function reviseExpense(expense, fields) {
+  if (!expense?.id) throw new Error("Choose an expense to edit");
+  return { ...createExpense(fields), id: expense.id };
 }
 
 export function summarize(members, expenses) {

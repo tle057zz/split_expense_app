@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeBook } from "../data/store.js";
-import { createExpense, settle, summarize } from "../domain/expenses.js";
+import { emptyBook, normalizeBook, recordHistory } from "../data/store.js";
+import { createExpense, reviseExpense, settle, summarize } from "../domain/expenses.js";
 import { addGroup, addMember, createGroup, hideGroupView, showGroup } from "../domain/groups.js";
 import { formatCents, parseAmountToCents, splitByWeights, splitEqual } from "../domain/money.js";
 
@@ -167,6 +167,37 @@ test("limits each payer to two payees when minimum-payment plans tie", () => {
   assert.deepEqual([...remaining.values()], [0, 0, 0, 0, 0]);
 });
 
+for (const [scenario, balances, payments, maxPayees] of [
+  ["many payers share one creditor", [-101, -50, -1, 152], 3, 1],
+  ["equal balances allow several exact matches", [-25, -25, 25, 25], 2, 1],
+  ["a single cent forces a split", [-100, -100, 101, 99, 0], 3, 2],
+  // Each payer can send four cents to a different creditor and one to the last.
+  ["three payers can split evenly across six payments", [-5, -5, -5, 4, 4, 4, 3], 6, 2],
+  ["one payer must reach at least three creditors", [-6, -4, 2, 2, 2, 2, 2], 5, 3],
+  // Paying 3 of the 4 leaves the other person paying all three creditors, still in four payments.
+  ["two equal debts stay at two creditors each", [4, 1, 1, -3, -3], 4, 2],
+  // Paying the 6 in one transfer leaves that person paying all three creditors, still in five payments.
+  ["three debts stay at two creditors for the busiest payer", [6, 5, 5, -8, -4, -4], 5, 2],
+]) {
+  test(`minimum payees when ${scenario}`, () => {
+    const rows = balances.map((netCents, index) => ({ id: index, name: `P${index}`, netCents }));
+    const transfers = settle(rows);
+    assert.equal(transfers.length, payments);
+    const remaining = [...balances];
+    const recipients = rows.map(() => new Set());
+    for (const { fromId, toId, cents } of transfers) {
+      assert.ok(balances[fromId] < 0 && balances[toId] > 0);
+      assert.ok(Number.isSafeInteger(cents) && cents > 0);
+      recipients[fromId].add(toId);
+      remaining[fromId] += cents;
+      remaining[toId] -= cents;
+    }
+    assert.deepEqual(remaining, balances.map(() => 0));
+    assert.equal(Math.max(...recipients.map((people) => people.size)), maxPayees);
+    assert.deepEqual(settle([...rows].reverse()), transfers);
+  });
+}
+
 test("pays every creditor when one person owes it all and skips zero balances", () => {
   const rows = [
     { id: "alex", name: "Alex", netCents: 301 },
@@ -295,6 +326,86 @@ test("splits by amount, percent, and shares, and accepts several payers", () => 
   assert.equal(summary.find((row) => row.id === alex.id).paidCents, 600);
   assert.equal(summary.find((row) => row.id === sam.id).paidCents, 400);
   assert.equal(summary.find((row) => row.id === jo.id).paidCents, 0);
+  assert.deepEqual(exact.splitInputs, [
+    { memberId: alex.id, value: 500 },
+    { memberId: sam.id, value: 400 },
+    { memberId: jo.id, value: 100 },
+  ]);
+});
+
+test("editing an expense keeps its id and replaces the saved detail", () => {
+  let group = createGroup("Flat");
+  group = addMember(group, "Alex");
+  group = addMember(group, "Sam");
+  group = addMember(group, "Jo");
+  const [alex, sam, jo] = group.members;
+  const original = createExpense({
+    description: "Lunch",
+    amountCents: 3000,
+    date: "2026-12-14",
+    paidById: alex.id,
+    members: group.members,
+  });
+  assert.equal(original.splitInputs, null);
+
+  const revised = reviseExpense(original, {
+    description: "Dinner",
+    amountCents: 3000,
+    date: "2026-12-15",
+    members: group.members,
+    split: "percent",
+    allocations: [5000, 2500, 2500],
+    payers: [
+      { memberId: sam.id, cents: 1000 },
+      { memberId: jo.id, cents: 2000 },
+    ],
+  });
+  assert.equal(revised.id, original.id);
+  assert.equal(revised.description, "Dinner");
+  assert.equal(revised.date, "2026-12-15");
+  assert.equal(revised.paidByName, "Sam, Jo");
+  assert.deepEqual(revised.splitInputs, [
+    { memberId: alex.id, value: 5000 },
+    { memberId: sam.id, value: 2500 },
+    { memberId: jo.id, value: 2500 },
+  ]);
+  assert.deepEqual(
+    revised.shares.map((share) => share.cents),
+    [1500, 750, 750],
+  );
+  assert.throws(
+    () =>
+      reviseExpense(original, {
+        description: "Dinner",
+        amountCents: 3000,
+        date: "2026-12-15",
+        members: group.members,
+        split: "amount",
+        allocations: [1000, 1000, 500],
+        paidById: alex.id,
+      }),
+    /add up to the expense total/,
+  );
+});
+
+test("keeps the full activity history, newest first", () => {
+  const first = recordHistory(emptyBook(), "Added Parking, paid by Minh", {
+    groupName: "Snow",
+    at: "2026-12-14T05:00:00.000Z",
+  });
+  const second = recordHistory(first, "Hid Snow", {
+    groupName: "Snow",
+    at: "2026-12-14T06:00:00.000Z",
+  });
+  assert.deepEqual(
+    second.history.map((entry) => entry.text),
+    ["Hid Snow", "Added Parking, paid by Minh"],
+  );
+  const loaded = normalizeBook(JSON.parse(JSON.stringify(second)));
+  assert.equal(loaded.history.length, 2);
+  assert.equal(loaded.history[1].groupName, "Snow");
+  assert.equal(loaded.history[1].at, "2026-12-14T05:00:00.000Z");
+  assert.deepEqual(normalizeBook({ groups: [] }).history, []);
 });
 
 test("keeps an older single group and separates new groups", () => {
@@ -317,4 +428,42 @@ test("keeps an older single group and separates new groups", () => {
   const shown = showGroup(hidden, "flat");
   assert.equal(shown.viewHidden, false);
   assert.equal(shown.activeGroupId, "flat");
+});
+
+test("settles five mixed expenses with Quan excluded from coffee", () => {
+  const { members } = ["Quan", "Trang", "Thanh", "Mai", "Minh"].reduce(
+    (group, name) => addMember(group, name), createGroup("Mixed expenses"),
+  );
+  const [quan, trang, thanh, mai, minh] = members;
+  function expense(description, amountCents, payer, split = "equal", allocations) {
+    return createExpense({
+      description, amountCents, members, split, allocations, date: "2026-12-14",
+      payers: [{ memberId: payer.id, cents: amountCents }],
+    });
+  }
+  const expenses = [
+    expense("Dinner", 15000, quan),
+    expense("Groceries", 10000, trang, "amount", [1000, 2000, 3000, 1500, 2500]),
+    expense("Lunch", 8000, thanh, "percent", [1000, 2000, 3000, 1500, 2500]),
+    expense("Coffee", 4000, mai, "shares", [0, 1, 1, 1, 1]),
+    expense("Parking", 3000, minh),
+  ];
+  assert.deepEqual(expenses[3].shares.map(({ cents }) => cents), [0, 1000, 1000, 1000, 1000]);
+  const rows = summarize(members, expenses);
+  assert.deepEqual(rows.map((row) => row.shareCents), [5400, 8200, 10000, 7300, 9100]);
+  assert.deepEqual(rows.map((row) => row.netCents), [9600, 1800, -2000, -3300, -6100]);
+
+  const transfers = settle(rows);
+  assert.equal(transfers.length, 4);
+  assert.equal(transfers.reduce((sum, payment) => sum + payment.cents, 0), 11400);
+  const remaining = new Map(rows.map(({ id, netCents }) => [id, netCents]));
+  const payees = new Map([thanh, mai, minh].map(({ id }) => [id, new Set()]));
+  for (const { fromId, toId, cents } of transfers) {
+    assert.ok(cents > 0 && [quan.id, trang.id].includes(toId));
+    payees.get(fromId).add(toId);
+    remaining.set(fromId, remaining.get(fromId) + cents);
+    remaining.set(toId, remaining.get(toId) - cents);
+  }
+  assert.equal(Math.max(...Array.from(payees.values(), (people) => people.size)), 2);
+  assert.deepEqual([...remaining.values()], [0, 0, 0, 0, 0]);
 });

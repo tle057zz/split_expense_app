@@ -1,5 +1,5 @@
-import { saveBook, loadBook } from "../data/store.js";
-import { createExpense, settle, summarize } from "../domain/expenses.js";
+import { saveBook, loadBook, recordHistory } from "../data/store.js?v=2";
+import { createExpense, reviseExpense, settle, summarize } from "../domain/expenses.js?v=3";
 import {
   addGroup,
   addMember,
@@ -20,6 +20,8 @@ let book = loadBook();
 saveBook(book);
 let pending = null;
 let pane = "book";
+let historyOpen = false;
+let editingExpenseId = null;
 
 document.querySelector("#nav-groups").addEventListener("click", () => {
   pane = "groups";
@@ -153,10 +155,23 @@ function message(text) {
 function render() {
   const effect = pending;
   pending = null;
+  if (effect?.status) {
+    book = recordHistory(book, effect.status, { groupName: activeGroup()?.name ?? "" });
+    saveBook(book);
+  }
   const group = activeGroup();
+  if (editingExpenseId && !group?.expenses?.some((expense) => expense.id === editingExpenseId)) {
+    editingExpenseId = null;
+  }
   pageTitle.textContent = group ? group.name : "Group book";
   sidebar.replaceChildren(renderSidebar(effect));
   headerTools.replaceChildren();
+  const historyButton = button(historyOpen ? "Hide history" : "History", historyOpen ? "primary" : "", () => {
+    historyOpen = !historyOpen;
+    render();
+  });
+  historyButton.setAttribute("aria-expanded", historyOpen ? "true" : "false");
+  headerTools.append(historyButton);
   if (group && !book.viewHidden) {
     headerTools.append(
       button("Hide group", "", () => {
@@ -169,6 +184,7 @@ function render() {
     );
   }
   app.replaceChildren();
+  if (historyOpen) app.append(renderHistory());
   if (!group) {
     const empty = document.createElement("p");
     empty.className = "hint";
@@ -201,6 +217,49 @@ function render() {
   if (effect?.status) setStatus(effect.status);
   applyPane();
   shell.querySelector(`[data-focus="${effect?.focus ?? ""}"]`)?.focus();
+}
+
+function formatWhen(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function renderHistory() {
+  const card = document.createElement("section");
+  card.className = "finance-card history-card";
+  const title = document.createElement("h2");
+  title.textContent = "History";
+  card.append(title);
+  const entries = book.history ?? [];
+  if (entries.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "No activity yet.";
+    card.append(empty);
+    return card;
+  }
+  const list = document.createElement("ul");
+  list.className = "history-list";
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    const text = document.createElement("p");
+    text.className = "history-text";
+    text.textContent = entry.text;
+    const meta = document.createElement("p");
+    meta.className = "meta";
+    meta.textContent = [entry.groupName, formatWhen(entry.at)].filter(Boolean).join(" · ");
+    item.append(text, meta);
+    list.append(item);
+  }
+  card.append(list);
+  return card;
 }
 
 function renderSidebar(effect) {
@@ -564,28 +623,81 @@ function renderSummary(effect) {
   return wrap;
 }
 
-function renderExpenses(effect) {
-  const section = document.createElement("section");
-  section.className = "finance-card";
-  const title = document.createElement("h2");
-  title.textContent = "Expenses";
-  section.append(title);
+function centsToInput(cents) {
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
 
-  const group = activeGroup();
-  const members = group?.members ?? [];
-  if (members.length === 0) {
-    const hint = document.createElement("p");
-    hint.className = "hint";
-    hint.textContent = "Add at least one name before recording an expense.";
-    section.append(hint);
-    return section;
+function percentToInput(units) {
+  const whole = Math.floor(units / 100);
+  const fraction = units % 100;
+  if (fraction === 0) return String(whole);
+  if (fraction % 10 === 0) return `${whole}.${fraction / 10}`;
+  return `${whole}.${String(fraction).padStart(2, "0")}`;
+}
+
+function formatSplitInput(split, value) {
+  if (split === "amount") return centsToInput(value);
+  if (split === "percent") return percentToInput(value);
+  return String(value);
+}
+
+function draftFromExpense(expense, members) {
+  const memberIds = new Set(members.map((member) => member.id));
+  const payers =
+    Array.isArray(expense.payers) && expense.payers.length > 0
+      ? expense.payers
+      : [{ memberId: expense.paidById, cents: expense.amountCents }];
+  const shares = new Map((expense.shares ?? []).map((share) => [share.memberId, share.cents]));
+  let split = expense.split || "equal";
+  const inputs = {};
+  if (Array.isArray(expense.splitInputs) && expense.splitInputs.length > 0) {
+    for (const row of expense.splitInputs) {
+      if (memberIds.has(row.memberId)) inputs[row.memberId] = formatSplitInput(split, row.value);
+    }
+  } else if (split !== "equal") {
+    split = "amount";
+    for (const member of members) {
+      const cents = shares.get(member.id);
+      if (cents != null) inputs[member.id] = centsToInput(cents);
+    }
   }
+  const singleFull = payers.length === 1 && payers[0].cents === expense.amountCents;
+  const missing =
+    payers.some((payer) => !memberIds.has(payer.memberId)) ||
+    [...shares.entries()].some(([id, cents]) => cents > 0 && !memberIds.has(id));
+  return {
+    description: expense.description ?? "",
+    amount: centsToInput(expense.amountCents),
+    date: expense.date ?? "",
+    split,
+    payers: payers.map((payer) => ({
+      memberId: memberIds.has(payer.memberId) ? payer.memberId : "",
+      amount: singleFull ? "" : centsToInput(payer.cents),
+    })),
+    inputs,
+    missing,
+  };
+}
 
-  const description = input({ type: "text", placeholder: "Groceries", autocomplete: "off" });
-  if (effect?.focus === "expense") description.dataset.focus = "expense";
+function createExpenseForm({ members, draft, submitLabel, onSave, onCancel, focusName }) {
+  const description = input({
+    type: "text",
+    placeholder: "Groceries",
+    autocomplete: "off",
+    value: draft?.description ?? "",
+  });
+  if (focusName) description.dataset.focus = focusName;
   const expenseError = document.createElement("div");
-  const amount = input({ type: "text", inputMode: "decimal", placeholder: "12.50" });
-  const date = input({ type: "date", value: new Date().toISOString().slice(0, 10) });
+  const amount = input({
+    type: "text",
+    inputMode: "decimal",
+    placeholder: "12.50",
+    value: draft?.amount ?? "",
+  });
+  const date = input({
+    type: "date",
+    value: draft?.date || new Date().toISOString().slice(0, 10),
+  });
   const splitMode = document.createElement("select");
   for (const [value, label] of [
     ["equal", "Equal"],
@@ -598,11 +710,19 @@ function renderExpenses(effect) {
     option.textContent = label;
     splitMode.append(option);
   }
+  splitMode.value = draft?.split ?? "equal";
   const payerBox = document.createElement("div");
   payerBox.className = "payers";
   const payerRows = [];
 
-  function addPayerRow() {
+  function syncPayerRows() {
+    for (const item of payerRows) {
+      item.paid.placeholder = payerRows.length === 1 ? "Full amount" : "Amount";
+      item.remove.hidden = payerRows.length === 1;
+    }
+  }
+
+  function addPayerRow(prefill = { memberId: "", amount: "" }) {
     const row = document.createElement("div");
     row.className = "payer-row";
     const select = document.createElement("select");
@@ -616,25 +736,31 @@ function renderExpenses(effect) {
       option.textContent = member.name;
       select.append(option);
     }
-    const paid = input({ type: "text", inputMode: "decimal", placeholder: "Amount" });
+    select.value = prefill.memberId || "";
+    const paid = input({
+      type: "text",
+      inputMode: "decimal",
+      placeholder: "Amount",
+      value: prefill.amount || "",
+    });
     const remove = button("Remove", "ghost", () => {
       if (payerRows.length === 1) return;
-      payerRows.splice(payerRows.findIndex((item) => item.row === row), 1);
+      payerRows.splice(
+        payerRows.findIndex((item) => item.row === row),
+        1,
+      );
       row.remove();
-      for (const item of payerRows) {
-        item.paid.placeholder = payerRows.length === 1 ? "Full amount" : "Amount";
-        item.remove.hidden = payerRows.length === 1;
-      }
+      syncPayerRows();
+      updatePreview();
     });
     row.append(select, paid, remove);
     payerBox.append(row);
     payerRows.push({ row, select, paid, remove });
-    for (const item of payerRows) {
-      item.paid.placeholder = payerRows.length === 1 ? "Full amount" : "Amount";
-      item.remove.hidden = payerRows.length === 1;
-    }
+    syncPayerRows();
   }
-  addPayerRow();
+
+  const payerSeeds = draft?.payers?.length ? draft.payers : [{ memberId: "", amount: "" }];
+  for (const seed of payerSeeds) addPayerRow(seed);
 
   const allocationBox = document.createElement("div");
   allocationBox.className = "allocations";
@@ -654,29 +780,38 @@ function renderExpenses(effect) {
           ? "Enter a percentage for each person. The percentages must add up to 100."
           : "Enter how many shares each person has.";
     allocationBox.append(hint);
+    const restore = draft && splitMode.value === draft.split ? draft.inputs : null;
     for (const member of members) {
-      allocationBox.append(
-        field(
-          member.name,
-          input({
-            type: "text",
-            inputMode: splitMode.value === "shares" ? "numeric" : "decimal",
-            placeholder: splitMode.value === "shares" ? "1" : splitMode.value === "percent" ? "0" : "0.00",
-          }),
-        ),
-      );
+      const control = input({
+        type: "text",
+        inputMode: splitMode.value === "shares" ? "numeric" : "decimal",
+        placeholder: splitMode.value === "shares" ? "1" : splitMode.value === "percent" ? "0" : "0.00",
+        value: restore?.[member.id] ?? "",
+      });
+      allocationBox.append(field(member.name, control));
     }
   }
-  splitMode.addEventListener("change", renderAllocations);
+  splitMode.addEventListener("change", () => {
+    renderAllocations();
+    updatePreview();
+  });
   renderAllocations();
 
   const paidBlock = document.createElement("div");
   const paidLabel = document.createElement("p");
   paidLabel.className = "field-label";
   paidLabel.textContent = "Paid by";
-  paidBlock.append(paidLabel, payerBox, button("Add another payer", "", addPayerRow));
+  const addPayer = button("Add another payer", "", () => addPayerRow());
+  paidBlock.append(paidLabel, payerBox, addPayer);
 
   const form = document.createElement("form");
+  if (draft?.missing) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent =
+      "Some people on this expense are no longer in the group. Choose current names before saving.";
+    form.append(note);
+  }
   form.append(
     field("What was it", description),
     field("Amount", amount),
@@ -690,8 +825,13 @@ function renderExpenses(effect) {
   const submit = document.createElement("button");
   submit.type = "submit";
   submit.className = "primary";
-  submit.textContent = "Add expense";
-  form.append(preview, submit);
+  submit.textContent = submitLabel;
+  const actions = document.createElement("div");
+  actions.className = "form-actions";
+  actions.append(submit);
+  if (onCancel) actions.append(button("Cancel", "", onCancel));
+  form.append(preview, actions);
+
   function updatePreview() {
     const cents = parseAmountToCents(amount.value);
     if (cents == null || !description.value.trim()) {
@@ -735,14 +875,27 @@ function renderExpenses(effect) {
       preview.textContent = "";
     }
   }
-  form.addEventListener("input", updatePreview);
-  form.addEventListener("change", updatePreview);
+
+  form.addEventListener("input", () => {
+    expenseError.replaceChildren();
+    updatePreview();
+  });
+  form.addEventListener("change", () => {
+    expenseError.replaceChildren();
+    updatePreview();
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const cents = parseAmountToCents(amount.value);
     if (cents == null) {
       expenseError.replaceChildren(message("Enter an amount like 12.50"));
       markInvalid(amount);
+      setStatus("");
+      return;
+    }
+    if (!date.value) {
+      expenseError.replaceChildren(message("Choose a date"));
+      markInvalid(date);
       setStatus("");
       return;
     }
@@ -788,26 +941,14 @@ function renderExpenses(effect) {
       }
     }
     try {
-      const before = summarize(members, group.expenses);
-      const expense = createExpense({
+      onSave({
         description: description.value,
         amountCents: cents,
         date: date.value,
         payers: payers.map(({ memberId, cents: paid }) => ({ memberId, cents: paid })),
-        members,
         split: splitMode.value,
         allocations,
       });
-      const expenses = [expense, ...group.expenses];
-      replaceActive({ ...group, expenses });
-      saveBook(book);
-      pending = {
-        status: `Added ${expense.description}, paid by ${expense.paidByName}`,
-        focus: "expense",
-        arrivedId: expense.id,
-        changedIds: changedMemberIds(before, summarize(members, expenses)),
-      };
-      render();
     } catch (error) {
       const target = !description.value.trim() ? description : amount;
       expenseError.replaceChildren(message(error.message));
@@ -815,7 +956,52 @@ function renderExpenses(effect) {
       setStatus("");
     }
   });
-  section.append(form, expenseError);
+  updatePreview();
+
+  const wrap = document.createElement("div");
+  wrap.append(form, expenseError);
+  return wrap;
+}
+
+function renderExpenses(effect) {
+  const section = document.createElement("section");
+  section.className = "finance-card";
+  const title = document.createElement("h2");
+  title.textContent = "Expenses";
+  section.append(title);
+
+  const group = activeGroup();
+  const members = group?.members ?? [];
+  if (members.length === 0) {
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "Add at least one name before recording an expense.";
+    section.append(hint);
+    return section;
+  }
+
+  section.append(
+    createExpenseForm({
+      members,
+      submitLabel: "Add expense",
+      focusName: effect?.focus === "expense" ? "expense" : "",
+      onSave(fields) {
+        const current = activeGroup();
+        const before = summarize(members, current.expenses);
+        const expense = createExpense({ ...fields, members });
+        const expenses = [expense, ...current.expenses];
+        replaceActive({ ...current, expenses });
+        saveBook(book);
+        pending = {
+          status: `Added ${expense.description}, paid by ${expense.paidByName}`,
+          focus: "expense",
+          arrivedId: expense.id,
+          changedIds: changedMemberIds(before, summarize(members, expenses)),
+        };
+        render();
+      },
+    }),
+  );
 
   const list = document.createElement("ul");
   if (group.expenses.length === 0) {
@@ -828,7 +1014,10 @@ function renderExpenses(effect) {
   for (const expense of group.expenses) {
     const item = document.createElement("li");
     item.dataset.mark = expense.id;
+    const editing = editingExpenseId === expense.id;
+    if (editing) item.classList.add("editing");
     const copy = document.createElement("div");
+    copy.className = "expense-copy";
     const heading = document.createElement("p");
     heading.className = "expense-title";
     heading.textContent = expense.description;
@@ -848,8 +1037,17 @@ function renderExpenses(effect) {
       .map((share) => `${share.name} ${formatCents(share.cents)}`)
       .join(" · ");
     copy.append(heading, meta, shares);
-    item.append(
-      copy,
+    const actions = document.createElement("div");
+    actions.className = "expense-actions";
+    const editButton = button(editing ? "Close" : "Edit", "", () => {
+      const open = editingExpenseId === expense.id;
+      editingExpenseId = open ? null : expense.id;
+      if (!open) pending = { focus: "expense-edit" };
+      render();
+    });
+    editButton.setAttribute("aria-expanded", editing ? "true" : "false");
+    actions.append(
+      editButton,
       button("Delete", "danger", async (event) => {
         const control = event.currentTarget;
         const ok = await askConfirm({
@@ -863,17 +1061,54 @@ function renderExpenses(effect) {
           const current = activeGroup();
           const before = summarize(current.members, current.expenses);
           const expenses = current.expenses.filter((entry) => entry.id !== expense.id);
+          if (editingExpenseId === expense.id) editingExpenseId = null;
           replaceActive({ ...current, expenses });
           saveBook(book);
           pending = {
             status: `Deleted ${expense.description}`,
             focus: "expense",
-            changedIds: changedMemberIds(before, summarize(members, expenses)),
+            changedIds: changedMemberIds(before, summarize(current.members, expenses)),
           };
           render();
         });
       }),
     );
+    const head = document.createElement("div");
+    head.className = "expense-head";
+    head.append(copy, actions);
+    item.append(head);
+    if (editing) {
+      const editor = document.createElement("div");
+      editor.className = "expense-editor";
+      editor.append(
+        createExpenseForm({
+          members,
+          draft: draftFromExpense(expense, members),
+          submitLabel: "Save changes",
+          focusName: effect?.focus === "expense-edit" ? "expense-edit" : "",
+          onCancel: () => {
+            editingExpenseId = null;
+            render();
+          },
+          onSave(fields) {
+            const current = activeGroup();
+            const before = summarize(current.members, current.expenses);
+            const revised = reviseExpense(expense, { ...fields, members });
+            const expenses = current.expenses.map((entry) => (entry.id === expense.id ? revised : entry));
+            replaceActive({ ...current, expenses });
+            saveBook(book);
+            editingExpenseId = null;
+            pending = {
+              status: `Updated ${revised.description}, paid by ${revised.paidByName}`,
+              arrivedId: revised.id,
+              changedIds: changedMemberIds(before, summarize(current.members, expenses)),
+            };
+            render();
+          },
+        }),
+      );
+      item.append(editor);
+    }
     list.append(item);
   }
   section.append(list);

@@ -1,7 +1,19 @@
 const KEY = "splitflow.book.v1";
 
 export function emptyBook() {
-  return { groups: [], activeGroupId: null, viewHidden: false };
+  return { groups: [], activeGroupId: null, viewHidden: false, history: [] };
+}
+
+function normalizeHistory(entries) {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .filter((entry) => entry && entry.id && entry.text)
+    .map((entry) => ({
+      id: String(entry.id),
+      text: String(entry.text),
+      at: typeof entry.at === "string" ? entry.at : "",
+      groupName: typeof entry.groupName === "string" ? entry.groupName : "",
+    }));
 }
 
 export function normalizeBook(data) {
@@ -18,7 +30,12 @@ export function normalizeBook(data) {
     const activeGroupId = groups.some((group) => group.id === data.activeGroupId)
       ? data.activeGroupId
       : (groups[0]?.id ?? null);
-    return { groups, activeGroupId, viewHidden: Boolean(data.viewHidden) };
+    return {
+      groups,
+      activeGroupId,
+      viewHidden: Boolean(data.viewHidden),
+      history: normalizeHistory(data.history),
+    };
   }
   if (data.group?.id && data.group?.name) {
     return {
@@ -32,6 +49,7 @@ export function normalizeBook(data) {
       ],
       activeGroupId: data.group.id,
       viewHidden: false,
+      history: normalizeHistory(data.history),
     };
   }
   return emptyBook();
@@ -49,4 +67,14 @@ export function loadBook(storage = localStorage) {
 
 export function saveBook(book, storage = localStorage) {
   storage.setItem(KEY, JSON.stringify(book));
+}
+
+export function recordHistory(book, text, { groupName = "", at = new Date().toISOString() } = {}) {
+  const entry = {
+    id: crypto.randomUUID(),
+    text: String(text),
+    at,
+    groupName,
+  };
+  return { ...book, history: [entry, ...(Array.isArray(book.history) ? book.history : [])] };
 }

@@ -194,6 +194,20 @@ h2 {
 
 .header-side { display: grid; justify-items: end; gap: 8px; }
 
+.header-tools { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+
+.history-card { margin-bottom: 16px; }
+
+.history-list { max-height: 24rem; overflow: auto; margin-top: 0; }
+
+.history-list li {
+  display: grid;
+  gap: 2px;
+  justify-content: stretch;
+}
+
+.history-text { margin: 0; font-weight: 600; }
+
 .finance-card {
   min-width: 0;
   padding: 24px;
@@ -373,6 +387,47 @@ li > .person-line { min-width: 0; flex: 1; }
 li > button { flex: none; }
 
 .expense-title { margin: 0; font-weight: 600; font-size: 15px; }
+
+.expense-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+}
+
+.expense-copy { min-width: 0; flex: 1 1 12rem; }
+
+.expense-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
+li.editing {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+li.editing > div { flex: none; width: 100%; }
+
+.expense-editor {
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--radius-control);
+  background: var(--app-muted);
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.form-actions button.primary { flex: 1 1 12rem; }
 
 .meta, .shares { margin: 2px 0 0; font-size: 13px; }
 
